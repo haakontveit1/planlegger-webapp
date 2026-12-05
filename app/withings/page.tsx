@@ -14,6 +14,7 @@ type WeightGoal =
   | { type: "rate"; rateKgPerWeek: number; startDate: string; startWeight: number };
 
 type HistoryWindow = "1w" | "1m" | "3m" | "1y" | "all";
+type WithingsWindow = "1m" | "3m" | "6m" | "all";
 
 type Row = { date: string; type: number; value: number };
 
@@ -25,15 +26,29 @@ const CHART_STYLE = {
   tooltip: { background: "#1C1C1E", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 8, fontSize: 12 },
 };
 
-const METRICS = [
-  { type: 1,  label: "Vekt",         unit: "kg",  color: "#7B72FF", decimals: 1 },
-  { type: 6,  label: "Fettprosent",  unit: "%",   color: "#F59E0B", decimals: 1 },
-  { type: 5,  label: "Mager masse",  unit: "kg",  color: "#34D399", decimals: 1 },
-  { type: 8,  label: "Fettmasse",    unit: "kg",  color: "#F87171", decimals: 1 },
-  { type: 76, label: "Muskelmasse",  unit: "kg",  color: "#60A5FA", decimals: 1 },
-  { type: 77, label: "Hydrering",    unit: "kg",  color: "#38BDF8", decimals: 1 },
-  { type: 88, label: "Benmasse",     unit: "kg",  color: "#A78BFA", decimals: 2 },
-] as const;
+// Grouped layout: type 1 (Vekt) is NOT shown here — it lives in the top weight tracker
+const METRIC_GROUPS: { label?: string; metrics: { type: number; label: string; unit: string; color: string; decimals: number }[] }[] = [
+  {
+    label: "Fett",
+    metrics: [
+      { type: 6,  label: "Fettprosent", unit: "%",  color: "#F59E0B", decimals: 1 },
+      { type: 8,  label: "Fettmasse",   unit: "kg", color: "#F87171", decimals: 1 },
+    ],
+  },
+  {
+    label: "Muskel & masse",
+    metrics: [
+      { type: 76, label: "Muskelmasse", unit: "kg", color: "#60A5FA", decimals: 1 },
+      { type: 5,  label: "Mager masse", unit: "kg", color: "#34D399", decimals: 1 },
+    ],
+  },
+  {
+    metrics: [{ type: 77, label: "Hydrering", unit: "kg", color: "#38BDF8", decimals: 1 }],
+  },
+  {
+    metrics: [{ type: 88, label: "Benmasse",  unit: "kg", color: "#A78BFA", decimals: 2 }],
+  },
+];
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -46,9 +61,46 @@ function localDateStr(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+function windowCutoff(w: HistoryWindow): string | null {
+  if (w === "all") return null;
+  const d = new Date();
+  if (w === "1w") d.setDate(d.getDate() - 7);
+  else if (w === "1m") d.setMonth(d.getMonth() - 1);
+  else if (w === "3m") d.setMonth(d.getMonth() - 3);
+  else if (w === "1y") d.setFullYear(d.getFullYear() - 1);
+  return localDateStr(d);
+}
+
+function withingsCutoff(w: WithingsWindow): string | null {
+  if (w === "all") return null;
+  const d = new Date();
+  if (w === "1m") d.setMonth(d.getMonth() - 1);
+  else if (w === "3m") d.setMonth(d.getMonth() - 3);
+  else if (w === "6m") d.setMonth(d.getMonth() - 6);
+  return localDateStr(d);
+}
+
+// Fill a date range so each day has a slot (null = no measurement that day)
+function fillDateRange(
+  data: { date: string; value: number }[],
+  from: string,
+  to: string,
+): { date: string; value: number | null }[] {
+  const map = new Map(data.map(d => [d.date, d.value]));
+  const result: { date: string; value: number | null }[] = [];
+  const cur = new Date(from + "T00:00:00");
+  const end = new Date(to + "T00:00:00");
+  while (cur <= end) {
+    const ds = localDateStr(cur);
+    result.push({ date: fmtDate(ds), value: map.get(ds) ?? null });
+    cur.setDate(cur.getDate() + 1);
+  }
+  return result;
+}
+
 function computeGoalLine(
   logs: WeightLog[],
-  goal: WeightGoal
+  goal: WeightGoal,
 ): { date: string; goal: number }[] {
   if (logs.length === 0) return [];
   const sorted = [...logs].sort((a, b) => a.date.localeCompare(b.date));
@@ -60,11 +112,9 @@ function computeGoalLine(
     const endDate = new Date(goal.targetDate + "T00:00:00");
     const totalMs = endDate.getTime() - latestDate.getTime();
     if (totalMs <= 0) return [];
-    // Start from the latest log entry (not the oldest), going forward to goal date
     const cur = new Date(latestDate);
     while (cur <= endDate) {
-      const elapsed = cur.getTime() - latestDate.getTime();
-      const frac = elapsed / totalMs;
+      const frac = (cur.getTime() - latestDate.getTime()) / totalMs;
       result.push({ date: localDateStr(cur), goal: Math.round((latest.weightKg + (goal.targetWeight - latest.weightKg) * frac) * 10) / 10 });
       cur.setDate(cur.getDate() + 1);
     }
@@ -85,71 +135,96 @@ function computeGoalLine(
   return result;
 }
 
-function windowCutoff(w: HistoryWindow): string | null {
-  if (w === "all") return null;
-  const d = new Date();
-  if (w === "1w") d.setDate(d.getDate() - 7);
-  else if (w === "1m") d.setMonth(d.getMonth() - 1);
-  else if (w === "3m") d.setMonth(d.getMonth() - 3);
-  else if (w === "1y") d.setFullYear(d.getFullYear() - 1);
-  return localDateStr(d);
-}
-
 // ── Components ────────────────────────────────────────────────────────────────
 
 function EmptyChart({ message }: { message: string }) {
   return (
-    <div className="h-40 flex items-center justify-center text-sm text-textMuted">
+    <div className="h-32 flex items-center justify-center text-sm text-textMuted">
       {message}
     </div>
   );
 }
 
 function MetricChart({
-  label, unit, color, decimals, data,
+  label, unit, color, decimals, data, fromDate, toDate,
 }: {
   label: string; unit: string; color: string; decimals: number;
   data: { date: string; value: number }[];
+  fromDate: string; toDate: string;
 }) {
-  if (data.length === 0) return null;
+  if (data.length === 0) return <EmptyChart message="Ingen data" />;
 
-  const latest = data[data.length - 1].value;
-  const first = data[0].value;
-  const delta = latest - first;
+  const latest = data[data.length - 1];
+  const first = data[0];
+  const delta = latest.value - first.value;
   const sign = delta >= 0 ? "+" : "";
-  const chartData = data.map(d => ({ date: fmtDate(d.date), value: d.value }));
+  const chartData = fillDateRange(data, fromDate, toDate);
   const minVal = Math.min(...data.map(d => d.value));
   const maxVal = Math.max(...data.map(d => d.value));
   const pad = (maxVal - minVal) * 0.1 || 0.5;
 
   return (
-    <div className="bg-surface rounded-xl border border-border p-5">
-      <div className="flex items-start justify-between mb-1">
-        <h3 className="text-sm font-semibold text-textPrimary">{label}</h3>
+    <div>
+      <div className="flex items-start justify-between mb-0.5">
+        <span className="text-xs font-semibold text-textSecondary">{label}</span>
         <div className="text-right">
-          <span className="text-xl font-bold text-textPrimary">{latest.toFixed(decimals)}</span>
+          <span className="text-lg font-bold text-textPrimary">{latest.value.toFixed(decimals)}</span>
           <span className="text-xs text-textMuted ml-1">{unit}</span>
         </div>
       </div>
-      <p className="text-xs text-textMuted mb-4">
-        {data.length} målinger · siste: {fmtDate(data[data.length - 1].date)} · endring{" "}
+      <p className="text-xs text-textMuted mb-2">
+        {fmtDate(latest.date)} ·{" "}
         <span className={delta >= 0 ? "text-green-400" : "text-red-400"}>
           {sign}{delta.toFixed(decimals)} {unit}
         </span>
       </p>
-      <ResponsiveContainer width="100%" height={160}>
-        <LineChart data={chartData} margin={{ top: 4, right: 4, left: -20, bottom: 0 }}>
+      <ResponsiveContainer width="100%" height={130}>
+        <LineChart data={chartData} margin={{ top: 2, right: 2, left: -24, bottom: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.05)" />
-          <XAxis dataKey="date" tick={{ fontSize: 10, fill: "var(--color-textMuted)" }} tickLine={false} axisLine={false} interval="preserveStartEnd" />
-          <YAxis tick={{ fontSize: 10, fill: "var(--color-textMuted)" }} tickLine={false} axisLine={false} domain={[minVal - pad, maxVal + pad]} tickFormatter={(v: number) => v.toFixed(decimals)} />
+          <XAxis dataKey="date" tick={{ fontSize: 9, fill: "var(--color-textMuted)" }} tickLine={false} axisLine={false} interval="preserveStartEnd" />
+          <YAxis tick={{ fontSize: 9, fill: "var(--color-textMuted)" }} tickLine={false} axisLine={false} domain={[minVal - pad, maxVal + pad]} tickFormatter={(v: number) => v.toFixed(decimals)} />
           <Tooltip
-            contentStyle={{ background: "var(--color-surfaceElevated)", border: "1px solid var(--color-border)", borderRadius: 8, fontSize: 12 }}
-            formatter={(v) => [`${Number(v).toFixed(decimals)} ${unit}`, label]}
+            contentStyle={{ background: "var(--color-surfaceElevated)", border: "1px solid var(--color-border)", borderRadius: 8, fontSize: 11 }}
+            formatter={(v) => v === null ? null : [`${Number(v).toFixed(decimals)} ${unit}`, label]}
             labelStyle={{ color: "var(--color-textMuted)" }}
           />
-          <Line type="monotone" dataKey="value" stroke={color} strokeWidth={2} dot={data.length <= 30 ? { r: 3, fill: color, strokeWidth: 0 } : false} activeDot={{ r: 5 }} />
+          <Line type="monotone" dataKey="value" stroke={color} strokeWidth={2} dot={false} activeDot={{ r: 4 }} connectNulls={false} />
         </LineChart>
       </ResponsiveContainer>
+    </div>
+  );
+}
+
+function MetricGroupCard({
+  group, byType, fromDate, toDate,
+}: {
+  group: typeof METRIC_GROUPS[number];
+  byType: Map<number, { date: string; value: number }[]>;
+  fromDate: string;
+  toDate: string;
+}) {
+  const hasData = group.metrics.some(m => (byType.get(m.type)?.length ?? 0) > 0);
+  if (!hasData) return null;
+
+  const isSolo = group.metrics.length === 1;
+
+  return (
+    <div className="bg-surface rounded-xl border border-border p-5">
+      {group.label && <h3 className="text-sm font-semibold text-textPrimary mb-4">{group.label}</h3>}
+      <div className={isSolo ? "" : "grid grid-cols-1 sm:grid-cols-2 gap-6"}>
+        {group.metrics.map(m => (
+          <MetricChart
+            key={m.type}
+            label={m.label}
+            unit={m.unit}
+            color={m.color}
+            decimals={m.decimals}
+            data={byType.get(m.type) ?? []}
+            fromDate={fromDate}
+            toDate={toDate}
+          />
+        ))}
+      </div>
     </div>
   );
 }
@@ -182,14 +257,14 @@ export default function WeightTrackingPage() {
   const [needsReconnect, setNeedsReconnect] = useState(false);
   const [debugOutput, setDebugOutput] = useState<string | null>(null);
   const [debugging, setDebugging] = useState(false);
-
   const [measurementsDebug, setMeasurementsDebug] = useState<string | null>(null);
+  const [withingsWindow, setWithingsWindow] = useState<WithingsWindow>("3m");
 
   async function loadMeasurements() {
     setRows([]);
     const res = await fetch(`/api/withings/measurements?t=${Date.now()}`, { cache: "no-store" })
       .then(r => r.json()).catch(() => ({ rows: [], _debug: { error: "fetch failed" } }));
-    const data: Row[] = res.rows ?? res; // handle both old and new shape
+    const data: Row[] = res.rows ?? res;
     setRows(data);
     if (res._debug) setMeasurementsDebug(JSON.stringify(res._debug));
   }
@@ -250,6 +325,20 @@ export default function WeightTrackingPage() {
     setShowGoalForm(false);
   }
 
+  // Derived weight stats
+  const latestWeight = useMemo(() => {
+    if (weightLogs.length === 0) return null;
+    return [...weightLogs].sort((a, b) => b.date.localeCompare(a.date))[0];
+  }, [weightLogs]);
+
+  const lastWeekAvg = useMemo(() => {
+    if (weightLogs.length === 0) return null;
+    const cutoff = localDateStr(new Date(Date.now() - 7 * 86400000));
+    const recent = weightLogs.filter(w => w.date >= cutoff);
+    if (recent.length === 0) return null;
+    return recent.reduce((s, w) => s + w.weightKg, 0) / recent.length;
+  }, [weightLogs]);
+
   const weightChartData = useMemo(() => {
     const cutoff = windowCutoff(historyWindow);
     const sortedLogs = [...weightLogs].sort((a, b) => a.date.localeCompare(b.date));
@@ -259,10 +348,8 @@ export default function WeightTrackingPage() {
     const goalMap = new Map(goalLine.map(g => [g.date, g.goal]));
     const weightMap = new Map(sortedLogs.map(w => [w.date, w.weightKg]));
 
-    // All dates we want to render
     const datesToShow = new Set<string>(filteredLogs.map(w => w.date));
 
-    // Add future goal-line points at weekly intervals up to goal date
     if (showFuture && weightGoal) {
       const today = new Date();
       const goalEndStr = weightGoal.type === "target-date"
@@ -274,7 +361,6 @@ export default function WeightTrackingPage() {
         datesToShow.add(localDateStr(cur));
         cur.setDate(cur.getDate() + 7);
       }
-      // Always include the exact goal end date
       datesToShow.add(goalEndStr);
     }
 
@@ -323,14 +409,25 @@ export default function WeightTrackingPage() {
     setSyncing(false);
   }
 
-  const byType = useMemo(() => {
+  // Filtered Withings data by date window
+  const { byType, withingsFrom, withingsTo } = useMemo(() => {
+    const cutoff = withingsCutoff(withingsWindow);
     const map = new Map<number, { date: string; value: number }[]>();
+    let minDate = "";
+    let maxDate = "";
     for (const row of rows) {
+      if (cutoff && row.date < cutoff) continue;
       if (!map.has(row.type)) map.set(row.type, []);
       map.get(row.type)!.push({ date: row.date, value: row.value });
+      if (!minDate || row.date < minDate) minDate = row.date;
+      if (!maxDate || row.date > maxDate) maxDate = row.date;
     }
-    return map;
-  }, [rows]);
+    return {
+      byType: map,
+      withingsFrom: minDate || localDateStr(new Date()),
+      withingsTo: maxDate || localDateStr(new Date()),
+    };
+  }, [rows, withingsWindow]);
 
   const hasAny = rows.length > 0;
 
@@ -343,17 +440,29 @@ export default function WeightTrackingPage() {
 
       {/* ── Weight tracker ── */}
       <section className="bg-surface rounded-xl border border-border p-6">
+        {/* Header with last weight + last week avg */}
         <div className="flex items-start justify-between mb-4">
           <div>
             <h2 className="text-lg font-bold text-textPrimary">Vekt</h2>
             {weightLogs.length > 0 && <p className="text-xs text-textMuted mt-0.5">{weightLogs.length} målinger logget</p>}
           </div>
-          <button
-            onClick={() => setShowGoalForm((v) => !v)}
-            className="text-xs text-textMuted hover:text-accent transition-colors px-2 py-1 rounded border border-border hover:border-accent/50 shrink-0"
-          >
-            {weightGoal ? "Rediger mål" : "Sett mål"}
-          </button>
+          <div className="flex items-start gap-4">
+            {latestWeight && (
+              <div className="text-right">
+                <div className="text-2xl font-bold text-textPrimary leading-none">{latestWeight.weightKg.toFixed(1)} <span className="text-sm font-normal text-textMuted">kg</span></div>
+                <div className="text-xs text-textMuted mt-0.5">{fmtDate(latestWeight.date)}</div>
+                {lastWeekAvg !== null && (
+                  <div className="text-xs text-textMuted mt-0.5">snitt 7d: {lastWeekAvg.toFixed(1)} kg</div>
+                )}
+              </div>
+            )}
+            <button
+              onClick={() => setShowGoalForm((v) => !v)}
+              className="text-xs text-textMuted hover:text-accent transition-colors px-2 py-1 rounded border border-border hover:border-accent/50 shrink-0"
+            >
+              {weightGoal ? "Rediger mål" : "Sett mål"}
+            </button>
+          </div>
         </div>
 
         {showGoalForm && (
@@ -425,9 +534,7 @@ export default function WeightTrackingPage() {
                 key={w}
                 onClick={() => setHistoryWindow(w)}
                 className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
-                  historyWindow === w
-                    ? "bg-accent/15 text-accent"
-                    : "text-textMuted hover:text-textSecondary hover:bg-white/5"
+                  historyWindow === w ? "bg-accent/15 text-accent" : "text-textMuted hover:text-textSecondary hover:bg-white/5"
                 }`}
               >
                 {w === "1w" ? "1 uke" : w === "1m" ? "1 mnd" : w === "3m" ? "3 mnd" : w === "1y" ? "1 år" : "Alt"}
@@ -438,9 +545,7 @@ export default function WeightTrackingPage() {
             <button
               onClick={() => setShowFuture(v => !v)}
               className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
-                showFuture
-                  ? "bg-accent/15 text-accent"
-                  : "text-textMuted hover:text-textSecondary hover:bg-white/5"
+                showFuture ? "bg-accent/15 text-accent" : "text-textMuted hover:text-textSecondary hover:bg-white/5"
               }`}
             >
               {showFuture ? "Skjul fremtid" : "Vis fremtid"}
@@ -511,43 +616,56 @@ export default function WeightTrackingPage() {
 
       {/* ── Withings body composition ── */}
       <div>
-        <div className="mb-6 flex items-start justify-between gap-4">
-          <div>
-            <h2 className="text-xl font-bold text-textPrimary">Withings kroppsmålinger</h2>
-            <p className="text-sm text-textMuted mt-1">Kroppsmålinger fra smart-vekten</p>
-          </div>
-          <div className="flex flex-col items-end gap-2 shrink-0">
-            <div className="flex gap-2">
-              <button
-                onClick={handleDebug}
-                disabled={debugging}
-                className="px-3 py-2 rounded-xl bg-white/5 text-textMuted text-sm hover:text-textSecondary hover:bg-white/8 transition-colors disabled:opacity-40"
-              >
-                {debugging ? "Sjekker…" : "Debug"}
-              </button>
-              <button
-                onClick={handleSync}
-                disabled={syncing}
-                className="px-4 py-2 rounded-xl bg-accent/15 text-accent text-sm font-semibold hover:bg-accent/25 transition-colors disabled:opacity-40"
-              >
-                {syncing ? "Synkroniserer…" : "Synkroniser historikk"}
-              </button>
+        {/* Header — stacks on mobile */}
+        <div className="mb-4 flex flex-col gap-3">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-bold text-textPrimary">Withings kroppsmålinger</h2>
+              <p className="text-sm text-textMuted mt-1">Kroppsmålinger fra smart-vekten</p>
             </div>
-            {syncMsg && (
-              <p className={`text-xs ${needsReconnect ? "text-red-400" : "text-textMuted"}`}>{syncMsg}</p>
-            )}
-            {measurementsDebug && (
-              <p className="text-xs text-textMuted font-mono">{measurementsDebug}</p>
-            )}
-            {needsReconnect && (
-              <a
-                href="/api/withings/auth"
-                className="px-3 py-1.5 rounded-lg bg-red-500/15 text-red-400 hover:bg-red-500/25 text-xs font-semibold transition-colors"
-              >
-                Koble til Withings på nytt →
-              </a>
-            )}
           </div>
+          {/* Buttons + range — full width row on mobile */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              onClick={handleSync}
+              disabled={syncing}
+              className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-accent/15 text-accent text-sm font-semibold hover:bg-accent/25 transition-colors disabled:opacity-40"
+            >
+              {syncing ? "Synkroniserer…" : "Synkroniser"}
+            </button>
+            <button
+              onClick={handleDebug}
+              disabled={debugging}
+              className="px-4 py-2.5 rounded-xl bg-white/5 text-textMuted text-sm hover:text-textSecondary hover:bg-white/8 transition-colors disabled:opacity-40"
+            >
+              {debugging ? "…" : "Debug"}
+            </button>
+            {/* Date range chips */}
+            <div className="flex items-center gap-1 ml-auto">
+              {(["1m", "3m", "6m", "all"] as WithingsWindow[]).map(w => (
+                <button
+                  key={w}
+                  onClick={() => setWithingsWindow(w)}
+                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                    withingsWindow === w ? "bg-accent/15 text-accent" : "text-textMuted hover:text-textSecondary hover:bg-white/5"
+                  }`}
+                >
+                  {w === "1m" ? "1 mnd" : w === "3m" ? "3 mnd" : w === "6m" ? "6 mnd" : "Alt"}
+                </button>
+              ))}
+            </div>
+          </div>
+          {syncMsg && (
+            <p className={`text-xs ${needsReconnect ? "text-red-400" : "text-textMuted"}`}>{syncMsg}</p>
+          )}
+          {measurementsDebug && (
+            <p className="text-xs text-textMuted font-mono">{measurementsDebug}</p>
+          )}
+          {needsReconnect && (
+            <a href="/api/withings/auth" className="self-start px-3 py-1.5 rounded-lg bg-red-500/15 text-red-400 hover:bg-red-500/25 text-xs font-semibold transition-colors">
+              Koble til Withings på nytt →
+            </a>
+          )}
         </div>
 
         {debugOutput && (
@@ -570,13 +688,17 @@ export default function WeightTrackingPage() {
         )}
 
         {!withingsLoading && hasAny && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {METRICS.map(m => {
-              const data = byType.get(m.type) ?? [];
-              return (
-                <MetricChart key={m.type} label={m.label} unit={m.unit} color={m.color} decimals={m.decimals} data={data} />
-              );
-            })}
+          <div className="space-y-4">
+            {/* Full-width grouped cards */}
+            {METRIC_GROUPS.slice(0, 2).map((group, i) => (
+              <MetricGroupCard key={i} group={group} byType={byType} fromDate={withingsFrom} toDate={withingsTo} />
+            ))}
+            {/* Solo cards in 2-col grid */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {METRIC_GROUPS.slice(2).map((group, i) => (
+                <MetricGroupCard key={i} group={group} byType={byType} fromDate={withingsFrom} toDate={withingsTo} />
+              ))}
+            </div>
           </div>
         )}
       </div>

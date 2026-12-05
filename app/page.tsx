@@ -166,7 +166,7 @@ export default function PlannerPage() {
 
   const [localOrder, setLocalOrder] = useState<Task[] | null>(null);
   const [completingIds, setCompletingIds] = useState<Set<string>>(new Set());
-  const [backlogCollapsed, setBacklogCollapsed] = useState(false);
+  const [backlogCollapsed, setBacklogCollapsed] = useState(true);
 
   // Edit state for day tasks
   const [editingId, setEditingId] = useState<string | null>(null);

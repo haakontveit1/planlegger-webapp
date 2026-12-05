@@ -84,16 +84,16 @@ export default function HandelistePage() {
       ) : (
         <div className="space-y-1">
           {unchecked.map((item) => (
-            <div key={item.id} className="flex items-center gap-3 px-4 py-3.5 bg-surface rounded-xl border border-border group">
+            <div key={item.id} className="flex items-center gap-3 px-4 py-3.5 bg-surface rounded-xl border border-border">
               <button
                 onClick={() => toggleShoppingItem(item.id)}
-                className="w-5 h-5 rounded-full border-2 border-border hover:border-accent transition-colors shrink-0 flex items-center justify-center"
+                className="w-6 h-6 rounded-full border-2 border-border hover:border-accent transition-colors shrink-0 flex items-center justify-center"
                 aria-label="Merk som handlet"
               />
               <span className="flex-1 text-base text-textPrimary">{item.text}</span>
               <button
                 onClick={() => deleteShoppingItem(item.id)}
-                className="text-textMuted hover:text-danger transition-colors opacity-0 group-hover:opacity-100 shrink-0 px-1 text-sm"
+                className="text-textMuted hover:text-danger transition-colors shrink-0 w-9 h-9 flex items-center justify-center rounded-lg hover:bg-danger/10"
               >
                 ✕
               </button>
@@ -104,10 +104,10 @@ export default function HandelistePage() {
             <>
               {unchecked.length > 0 && <div className="h-px bg-border/50 my-2" />}
               {checked.map((item) => (
-                <div key={item.id} className="flex items-center gap-3 px-4 py-3.5 bg-surface rounded-xl border border-border/40 group">
+                <div key={item.id} className="flex items-center gap-3 px-4 py-3.5 bg-surface rounded-xl border border-border/40">
                   <button
                     onClick={() => toggleShoppingItem(item.id)}
-                    className="w-5 h-5 rounded-full bg-success/20 border-2 border-success transition-colors shrink-0 flex items-center justify-center"
+                    className="w-6 h-6 rounded-full bg-success/20 border-2 border-success transition-colors shrink-0 flex items-center justify-center"
                     aria-label="Merk som ikke handlet"
                   >
                     <span className="text-success text-xs leading-none">✓</span>
@@ -115,7 +115,7 @@ export default function HandelistePage() {
                   <span className="flex-1 text-base text-textMuted line-through">{item.text}</span>
                   <button
                     onClick={() => deleteShoppingItem(item.id)}
-                    className="text-textMuted hover:text-danger transition-colors opacity-0 group-hover:opacity-100 shrink-0 px-1 text-sm"
+                    className="text-textMuted hover:text-danger transition-colors shrink-0 w-9 h-9 flex items-center justify-center rounded-lg hover:bg-danger/10"
                   >
                     ✕
                   </button>
