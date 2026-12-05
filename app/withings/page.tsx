@@ -188,7 +188,7 @@ function MetricChart({
             formatter={(v) => v === null ? null : [`${Number(v).toFixed(decimals)} ${unit}`, label]}
             labelStyle={{ color: "var(--color-textMuted)" }}
           />
-          <Line type="monotone" dataKey="value" stroke={color} strokeWidth={2} dot={false} activeDot={{ r: 4 }} connectNulls={false} />
+          <Line type="monotone" dataKey="value" stroke={color} strokeWidth={2} dot={false} activeDot={{ r: 4 }} connectNulls={true} />
         </LineChart>
       </ResponsiveContainer>
     </div>
